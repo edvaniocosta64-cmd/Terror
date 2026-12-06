@@ -12,25 +12,41 @@ enum class QualityTier(
     val enableShadows: Boolean = true,
     val volumetricFogLayers: Int = 12,
     val textureSizePx: Int = 256,
+    /** Pós-processamento de realismo; só ligado nos níveis que aguentam a memória/GPU. */
+    val enableBloom: Boolean = false,
+    val enableAmbientOcclusion: Boolean = false,
+    val enableVignette: Boolean = false,
 ) {
-    ULTRA("Ultra", 1.00f, 44f, 4, true, enableShadows = true, volumetricFogLayers = 18, textureSizePx = 256),
-    HIGH("Alta", 0.85f, 34f, 3, true, enableShadows = true, volumetricFogLayers = 12, textureSizePx = 256),
-    MEDIUM("Média", 0.70f, 25f, 2, true, enableShadows = true, volumetricFogLayers = 6, textureSizePx = 128),
-    LOW("Baixa", 0.55f, 18f, 1, false, enableShadows = false, volumetricFogLayers = 0, textureSizePx = 128);
+    ULTRA("Ultra", 1.00f, 44f, 4, true, enableShadows = true, volumetricFogLayers = 18, textureSizePx = 512, enableBloom = true, enableAmbientOcclusion = true, enableVignette = true),
+    HIGH("Alta", 0.85f, 34f, 3, true, enableShadows = true, volumetricFogLayers = 12, textureSizePx = 256, enableBloom = true, enableVignette = true),
+    MEDIUM("Média", 0.70f, 25f, 2, true, enableShadows = true, volumetricFogLayers = 6, textureSizePx = 128, enableVignette = true),
+    LOW("Baixa", 0.55f, 18f, 1, false, enableShadows = false, volumetricFogLayers = 0, textureSizePx = 128),
+    /** Para celulares com ~2 GB de RAM: resolução e texturas mínimas, sem sombras, neblina nem pós-processamento. */
+    ECO("Econômica", 0.45f, 14f, 1, false, enableShadows = false, volumetricFogLayers = 0, textureSizePx = 128);
 
     fun stepDown(): QualityTier = when (this) {
         ULTRA -> HIGH
         HIGH -> MEDIUM
         MEDIUM -> LOW
-        LOW -> LOW
+        LOW -> ECO
+        ECO -> ECO
     }
 
     fun stepUp(): QualityTier = when (this) {
+        ECO -> LOW
         LOW -> MEDIUM
         MEDIUM -> HIGH
         HIGH -> ULTRA
         ULTRA -> ULTRA
     }
+}
+
+/** Teto de qualidade conforme a RAM total do aparelho (em MB). */
+fun maxTierForDeviceRam(totalRamMb: Long, isLowRamDevice: Boolean): QualityTier = when {
+    isLowRamDevice || totalRamMb <= 2560 -> QualityTier.LOW
+    totalRamMb <= 3584 -> QualityTier.MEDIUM
+    totalRamMb <= 5120 -> QualityTier.HIGH
+    else -> QualityTier.ULTRA
 }
 
 data class PerformanceTelemetry(
@@ -48,6 +64,10 @@ class AutoQualityController(
     var qualityPreference: QualityPreference = QualityPreference.AUTO
 
     var activeTier: QualityTier = QualityTier.HIGH
+        private set
+
+    /** Melhor nível permitido neste aparelho (limitado pela RAM). Ordem do enum: ULTRA é o melhor. */
+    var maxTier: QualityTier = QualityTier.ULTRA
         private set
 
     private var frameCount = 0
@@ -76,19 +96,32 @@ class AutoQualityController(
         return desired.coerceAtMost(deviceMaxHz.coerceAtLeast(30))
     }
 
+    private fun capToDevice(tier: QualityTier): QualityTier =
+        if (tier.ordinal < maxTier.ordinal) maxTier else tier
+
+    /**
+     * Define o teto de qualidade pela RAM do aparelho. Em celulares de ~2 GB o jogo começa no
+     * nível ECO e, no modo automático, só sobe até LOW se houver folga de FPS.
+     */
+    fun configureForDevice(totalRamMb: Long, isLowRamDevice: Boolean) {
+        maxTier = maxTierForDeviceRam(totalRamMb, isLowRamDevice)
+        activeTier = if (maxTier.ordinal >= QualityTier.LOW.ordinal) QualityTier.ECO else capToDevice(activeTier)
+    }
+
     fun configurePreference(fpsMode: TargetFpsMode, qualityPref: QualityPreference) {
         targetMode = fpsMode
         qualityPreference = qualityPref
         when (qualityPref) {
-            QualityPreference.ULTRA -> activeTier = QualityTier.ULTRA
-            QualityPreference.HIGH -> activeTier = QualityTier.HIGH
-            QualityPreference.MEDIUM -> activeTier = QualityTier.MEDIUM
-            QualityPreference.LOW -> activeTier = QualityTier.LOW
+            QualityPreference.ULTRA -> activeTier = capToDevice(QualityTier.ULTRA)
+            QualityPreference.HIGH -> activeTier = capToDevice(QualityTier.HIGH)
+            QualityPreference.MEDIUM -> activeTier = capToDevice(QualityTier.MEDIUM)
+            QualityPreference.LOW -> activeTier = capToDevice(QualityTier.LOW)
             QualityPreference.AUTO -> {
                 // Keep current auto tier or initialize sensible tier
                 if (effectiveTargetFps() >= 90 && activeTier == QualityTier.ULTRA) {
                     activeTier = QualityTier.HIGH
                 }
+                activeTier = capToDevice(activeTier)
             }
         }
     }
@@ -132,7 +165,7 @@ class AutoQualityController(
             highHeadroomDurationSec += windowSec
             lowPerfDurationSec = 0.0
             if (highHeadroomDurationSec >= 5.0) {
-                val next = activeTier.stepUp()
+                val next = capToDevice(activeTier.stepUp())
                 if (next != activeTier) {
                     activeTier = next
                     tierChanged = true

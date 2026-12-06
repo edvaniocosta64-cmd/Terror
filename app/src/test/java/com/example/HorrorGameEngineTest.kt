@@ -8,6 +8,7 @@ import com.example.engine3d.AutoQualityController
 import com.example.engine3d.GrannyAiState
 import com.example.engine3d.HorrorGameEngine
 import com.example.engine3d.QualityTier
+import com.example.engine3d.maxTierForDeviceRam
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -166,6 +167,45 @@ class HorrorGameEngineTest {
         assertEquals(QualityTier.LOW, perf.activeTier)
         assertFalse(QualityTier.LOW.enableShadows)
         assertEquals(0, QualityTier.LOW.volumetricFogLayers)
+    }
+
+    @Test
+    fun `2GB device starts on ECO tier and is capped at LOW even if user asks for ULTRA`() {
+        val perf = AutoQualityController(deviceMaxHz = 60)
+        perf.configureForDevice(totalRamMb = 1900, isLowRamDevice = false)
+        perf.configurePreference(TargetFpsMode.AUTO, QualityPreference.AUTO)
+        assertEquals(QualityTier.LOW, perf.maxTier)
+        assertEquals(QualityTier.ECO, perf.activeTier)
+
+        perf.configurePreference(TargetFpsMode.AUTO, QualityPreference.ULTRA)
+        assertEquals(QualityTier.LOW, perf.activeTier)
+
+        // Com bastante folga de FPS no modo automático, nunca passa do teto (LOW).
+        perf.configurePreference(TargetFpsMode.FPS_60, QualityPreference.AUTO)
+        repeat(2000) { perf.recordFrame(0.010) }
+        assertEquals(QualityTier.LOW, perf.activeTier)
+    }
+
+    @Test
+    fun `ECO tier is the lightest and keeps realism post effects off`() {
+        assertEquals(QualityTier.ECO, QualityTier.LOW.stepDown())
+        assertEquals(QualityTier.ECO, QualityTier.ECO.stepDown())
+        assertEquals(QualityTier.LOW, QualityTier.ECO.stepUp())
+        assertFalse(QualityTier.ECO.enableShadows)
+        assertFalse(QualityTier.ECO.enableBloom)
+        assertFalse(QualityTier.ECO.enableAmbientOcclusion)
+        assertEquals(0, QualityTier.ECO.volumetricFogLayers)
+        assertTrue(QualityTier.ECO.renderScale < QualityTier.LOW.renderScale)
+        assertTrue(QualityTier.ULTRA.enableBloom && QualityTier.ULTRA.enableAmbientOcclusion)
+    }
+
+    @Test
+    fun `device RAM maps to the right quality ceiling`() {
+        assertEquals(QualityTier.LOW, maxTierForDeviceRam(2048, false))
+        assertEquals(QualityTier.LOW, maxTierForDeviceRam(8192, true))
+        assertEquals(QualityTier.MEDIUM, maxTierForDeviceRam(3072, false))
+        assertEquals(QualityTier.HIGH, maxTierForDeviceRam(4096, false))
+        assertEquals(QualityTier.ULTRA, maxTierForDeviceRam(8192, false))
     }
 
     @Test

@@ -102,6 +102,23 @@ class HorrorFilamentRenderer(
     private val tmpMatrix = FloatArray(16)
     private val fogOptions = View.FogOptions()
     private val clearOptions = Renderer.ClearOptions()
+    private val bloomOptions = View.BloomOptions().apply {
+        strength = 0.22f
+        resolution = 360
+        levels = 4
+        threshold = true
+    }
+    private val ssaoOptions = View.AmbientOcclusionOptions().apply {
+        radius = 0.35f
+        intensity = 0.9f
+        quality = View.QualityLevel.LOW
+    }
+    private val vignetteOptions = View.VignetteOptions().apply {
+        midPoint = 0.55f
+        roundness = 0.85f
+        feather = 0.5f
+        color = floatArrayOf(0f, 0f, 0f, 1f)
+    }
 
     private var viewportWidth = 1280
     private var viewportHeight = 720
@@ -1081,7 +1098,18 @@ class HorrorFilamentRenderer(
 
     private fun applyQualityOptionsToView(view: View, tier: QualityTier) {
         view.setShadowingEnabled(tier.enableShadows)
-        view.antiAliasing = if (tier == QualityTier.LOW) View.AntiAliasing.NONE else View.AntiAliasing.FXAA
+        val lowEnd = tier == QualityTier.LOW || tier == QualityTier.ECO
+        view.antiAliasing = if (lowEnd) View.AntiAliasing.NONE else View.AntiAliasing.FXAA
+        // Dithering temporal custa banda de memória; no celular fraco usa-se o dithering barato.
+        view.dithering = if (lowEnd) View.Dithering.NONE else View.Dithering.TEMPORAL
+
+        // Realismo: só ligado onde há RAM/GPU sobrando (ver QualityTier).
+        bloomOptions.enabled = tier.enableBloom
+        view.bloomOptions = bloomOptions
+        ssaoOptions.enabled = tier.enableAmbientOcclusion
+        view.ambientOcclusionOptions = ssaoOptions
+        vignetteOptions.enabled = tier.enableVignette
+        view.vignetteOptions = vignetteOptions
     }
 
     private fun updateCameraProjection(drawDist: Float) {

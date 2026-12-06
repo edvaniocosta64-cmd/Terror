@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import android.app.ActivityManager
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -48,7 +49,14 @@ class MainViewModel(
 
     val audioEngine = HorrorAudioEngine(appContext)
     val gameEngine = HorrorGameEngine(audioEngine)
-    val performanceManager = AutoQualityController()
+    val performanceManager = AutoQualityController().also { controller ->
+        // Limita a qualidade pela RAM do aparelho (ex.: celular de 2 GB começa no nível Econômico).
+        val am = appContext?.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        if (am != null) {
+            val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            controller.configureForDevice(info.totalMem / (1024L * 1024L), am.isLowRamDevice)
+        }
+    }
 
     private val _currentScreen = MutableStateFlow(AppScreen.MENU)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
